@@ -1,0 +1,229 @@
+---
+import '../styles/global.css';
+---
+
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<meta name="viewport" content="width=device-width" />
+		<meta name="generator" content={Astro.generator} />
+		<title>Newsletter Builder | Professional Edition</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+	</head>
+	<body>
+		<div class="app-container">
+            <!-- Sidebar Editor -->
+            <aside class="sidebar">
+                <header class="header-bar">
+                    <h1>Newsletter <span>v1.0</span></h1>
+                </header>
+                
+                <div class="scroll-content" id="editor-content">
+                    <!-- Global Settings -->
+                    <section class="section">
+                        <h2 class="section-title">Ajustes Globales</h2>
+                        <div class="form-group">
+                            <label>Título del Boletín</label>
+                            <input type="text" id="global-title" placeholder="Ej: Boletín Legal Semanal">
+                        </div>
+                        <div class="form-group">
+                            <label>Saludo / Introducción</label>
+                            <textarea id="global-saludo" rows="3" placeholder="Estimados..."></textarea>
+                        </div>
+                    </section>
+
+                    <!-- Blocks List -->
+                    <section class="section">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+                            <h2 class="section-title" style="margin: 0;">Contenido</h2>
+                            <button id="add-block" class="btn btn-primary btn-icon" title="Agregar Bloque">
+                                <span>+</span>
+                            </button>
+                        </div>
+                        <div id="blocks-container">
+                            <!-- Blocks will be injected here -->
+                        </div>
+                    </section>
+                </div>
+
+                <footer class="header-bar" style="border-top: 1px solid var(--border); border-bottom: none;">
+                    <div style="display: flex; gap: 10px;">
+                        <button id="copy-html" class="btn btn-primary" style="flex: 1;">
+                            Copiar Formato
+                        </button>
+                        <button id="clear-all" class="btn btn-outline">
+                            Limpiar
+                        </button>
+                    </div>
+                </footer>
+            </aside>
+
+            <!-- Preview Area -->
+            <main class="preview-area">
+                <div class="preview-container">
+                    <div class="preview-controls">
+                        <span style="font-size: 0.8rem; color: var(--text-dim);">Vista Previa (Simulación Outlook Desktop)</span>
+                        <div style="display: flex; gap: 8px;">
+                            <div style="width: 12px; height: 12px; border-radius: 50%; background: #ff5f56;"></div>
+                            <div style="width: 12px; height: 12px; border-radius: 50%; background: #ffbd2e;"></div>
+                            <div style="width: 12px; height: 12px; border-radius: 50%; background: #27c93f;"></div>
+                        </div>
+                    </div>
+                    <iframe id="preview-frame"></iframe>
+                </div>
+            </main>
+        </div>
+
+        <script>
+            import { getState, updateGlobal, addBlock, updateBlock, deleteBlock, duplicateBlock, moveUp, moveDown, clearState } from '../logic/state.js';
+            import { generateEmailHTML } from '../logic/compiler.js';
+
+            const previewFrame = document.getElementById('preview-frame');
+            const blocksContainer = document.getElementById('blocks-container');
+            const globalTitle = document.getElementById('global-title');
+            const globalSaludo = document.getElementById('global-saludo');
+
+            let previewTimeout;
+
+            function updatePreview() {
+                clearTimeout(previewTimeout);
+                previewTimeout = setTimeout(() => {
+                    const html = generateEmailHTML(getState());
+                    previewFrame.srcdoc = html;
+                }, 300);
+            }
+
+            function syncUI(forceFullRender = false) {
+                const state = getState();
+                
+                // Update Global Inputs
+                if (document.activeElement !== globalTitle) globalTitle.value = state.tituloBoletin;
+                if (document.activeElement !== globalSaludo) globalSaludo.value = state.saludo;
+
+                // Render Blocks (only if forced or not currently typing in a block)
+                const isTypingInBlock = document.activeElement && document.activeElement.classList.contains('block-input');
+                if (forceFullRender || !isTypingInBlock) {
+                    renderBlocksUI(state.bloques);
+                }
+
+                // Update Preview (always debounced)
+                updatePreview();
+            }
+
+            function renderBlocksUI(bloques) {
+                blocksContainer.innerHTML = '';
+                bloques.forEach((block, index) => {
+                    const card = document.createElement('div');
+                    card.className = 'block-card';
+                    card.innerHTML = `
+                        <div class="form-group">
+                            <label>Título del Tema</label>
+                            <input type="text" class="block-input" data-index="${index}" data-key="tituloTema" value="${block.tituloTema}" placeholder="Ej: Nueva normativa...">
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+                            <div class="form-group" style="margin:0">
+                                <label>Área</label>
+                                <select class="block-input" data-index="${index}" data-key="areaNormativa">
+                                    <option value="SEGURIDAD Y SALUD EN EL TRABAJO" ${block.areaNormativa === 'SEGURIDAD Y SALUD EN EL TRABAJO' ? 'selected' : ''}>SST</option>
+                                    <option value="MEDIO AMBIENTE" ${block.areaNormativa === 'MEDIO AMBIENTE' ? 'selected' : ''}>Medio Ambiente</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin:0">
+                                <label>Tipo</label>
+                                <input type="text" class="block-input" data-index="${index}" data-key="tipoDisposicion" value="${block.tipoDisposicion}" placeholder="Ej: Resolución">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Descripción</label>
+                            <textarea class="block-input" data-index="${index}" data-key="descripcion" rows="3" placeholder="Detalles del tema...">${block.descripcion}</textarea>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                            <div class="form-group" style="margin:0">
+                                <label>Texto del Botón</label>
+                                <input type="text" class="block-input" data-index="${index}" data-key="textoBoton" value="${block.textoBoton}" placeholder="Ej: Ver detalle">
+                            </div>
+                            <div class="form-group" style="margin:0">
+                                <label>URL de Destino</label>
+                                <input type="text" class="block-input" data-index="${index}" data-key="url" value="${block.url}" placeholder="https://...">
+                            </div>
+                        </div>
+                        <div class="block-controls">
+                            <button class="btn btn-outline btn-icon move-up" data-index="${index}" title="Subir">↑</button>
+                            <button class="btn btn-outline btn-icon move-down" data-index="${index}" title="Bajar">↓</button>
+                            <button class="btn btn-outline btn-icon duplicate" data-index="${index}" title="Duplicar">⧉</button>
+                            <button class="btn btn-danger btn-icon delete" data-index="${index}" style="margin-left: auto;" title="Eliminar">🗑</button>
+                        </div>
+                    `;
+                    blocksContainer.appendChild(card);
+                });
+            }
+
+            // Event Listeners
+            globalTitle.addEventListener('input', (e) => updateGlobal('tituloBoletin', e.target.value));
+            globalSaludo.addEventListener('input', (e) => updateGlobal('saludo', e.target.value));
+
+            document.getElementById('add-block').addEventListener('click', () => {
+                addBlock();
+                syncUI(true); // Force full render for new block
+            });
+            document.getElementById('clear-all').addEventListener('click', () => {
+                if(confirm('¿Seguro que deseas limpiar todo el boletín?')) {
+                    clearState();
+                    syncUI(true); // Force full render
+                }
+            });
+
+            document.getElementById('copy-html').addEventListener('click', async () => {
+                const html = generateEmailHTML(getState());
+                try {
+                    const blob = new Blob([html], { type: 'text/html' });
+                    const data = [new ClipboardItem({ 'text/html': blob })];
+                    await navigator.clipboard.write(data);
+                    
+                    const btn = document.getElementById('copy-html');
+                    const originalText = btn.innerText;
+                    btn.innerText = '¡Copiado!';
+                    btn.classList.add('btn-secondary');
+                    setTimeout(() => {
+                        btn.innerText = originalText;
+                        btn.classList.remove('btn-secondary');
+                    }, 2000);
+                } catch (err) {
+                    console.error(err);
+                    alert('Error al copiar el formato. Asegúrate de que el navegador permita el acceso al portapapeles.');
+                }
+            });
+
+            blocksContainer.addEventListener('input', (e) => {
+                if (e.target.classList.contains('block-input')) {
+                    const index = parseInt(e.target.dataset.index);
+                    const key = e.target.dataset.key;
+                    updateBlock(index, { [key]: e.target.value });
+                }
+            });
+
+            blocksContainer.addEventListener('click', (e) => {
+                const btn = e.target.closest('button');
+                if (!btn) return;
+
+                const index = parseInt(btn.dataset.index);
+                if (btn.classList.contains('move-up')) moveUp(index);
+                if (btn.classList.contains('move-down')) moveDown(index);
+                if (btn.classList.contains('duplicate')) duplicateBlock(index);
+                if (btn.classList.contains('delete')) {
+                    if(confirm('¿Eliminar este bloque?')) deleteBlock(index);
+                }
+                syncUI(true); // Force re-render for structural changes
+            });
+
+            // Handle state updates (e.g. from local storage or external triggers)
+            window.addEventListener('stateUpdated', () => syncUI(false));
+
+            // Initial Sync
+            syncUI();
+        </script>
+	</body>
+</html>
